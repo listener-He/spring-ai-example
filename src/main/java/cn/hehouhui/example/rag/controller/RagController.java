@@ -27,7 +27,7 @@ import java.util.Map;
  */
 @Slf4j
 @RestController
-@RequestMapping("/api/v1/rag")
+@RequestMapping("/api/v1")
 @RequiredArgsConstructor
 @Tag(name = "RAG检索", description = "检索增强生成问答接口")
 public class RagController {

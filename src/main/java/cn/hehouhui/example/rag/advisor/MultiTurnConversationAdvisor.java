@@ -15,7 +15,6 @@ import org.springframework.core.Ordered;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
-import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -300,6 +299,14 @@ public class MultiTurnConversationAdvisor implements CallAdvisor, Ordered {
         }
         enhancedContext.put(MULTI_TURN_CONTEXT_KEY, context);
         enhancedContext.put("multiTurnProcessed", true);
+        
+        // 添加话题和引用上下文到advisor参数中
+        if (context.getTopicContext() != null) {
+            enhancedContext.put(TOPIC_CONTEXT_KEY, context.getTopicContext());
+        }
+        if (context.getReferenceContext() != null) {
+            enhancedContext.put(REFERENCE_CONTEXT_KEY, context.getReferenceContext());
+        }
         
         return ChatClientRequest.builder()
                 .prompt(originalRequest.prompt())

@@ -11,6 +11,7 @@ import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.Ordered;
 import org.springframework.stereotype.Component;
@@ -21,6 +22,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import java.util.Comparator;
 
 /**
  * 聊天记忆Advisor
@@ -35,6 +37,7 @@ import java.util.stream.Collectors;
 public class ChatMemoryAdvisor implements CallAdvisor, Ordered {
 
     private final ElasticsearchChatMemoryProvider memoryProvider;
+    private final EmbeddingModel embeddingModel;
 
     @Value("${rag.advisor.memory.max-history-messages:20}")
     private int maxHistoryMessages;
@@ -50,6 +53,15 @@ public class ChatMemoryAdvisor implements CallAdvisor, Ordered {
 
     @Value("${rag.advisor.memory.order:100}")
     private int order;
+
+    @Value("${rag.advisor.memory.relevance-enabled:true}")
+    private boolean relevanceFilterEnabled;
+
+    @Value("${rag.advisor.memory.relevance-threshold:0.7}")
+    private double relevanceThreshold;
+
+    @Value("${rag.advisor.memory.max-relevant-messages:10}")
+    private int maxRelevantMessages;
 
     private static final String CONVERSATION_ID_KEY = "conversationId";
     private static final String SESSION_ID_KEY = "sessionId";
@@ -73,8 +85,13 @@ public class ChatMemoryAdvisor implements CallAdvisor, Ordered {
 
         try {
             // 1. 获取历史记忆
-            ChatMemory chatMemory = memoryProvider.getChatMemory(conversationId);
-            List<Message> historyMessages = chatMemory.get(conversationId, maxHistoryMessages);
+        ChatMemory chatMemory = memoryProvider.getChatMemory(conversationId);
+        List<Message> allMessages = chatMemory.get(conversationId);
+        
+        // 限制历史消息数量
+        List<Message> historyMessages = allMessages.size() > maxHistoryMessages 
+            ? allMessages.subList(Math.max(0, allMessages.size() - maxHistoryMessages), allMessages.size())
+            : allMessages;
             
             // 2. 构建增强的请求
             ChatClientRequest enhancedRequest = enhanceRequestWithMemory(request, historyMessages, conversationId);
@@ -110,22 +127,27 @@ public class ChatMemoryAdvisor implements CallAdvisor, Ordered {
      * 提取会话ID
      */
     private String extractConversationId(ChatClientRequest request) {
-        Map<String, Object> advisorParams = request.advisorParams();
+        Map<String, Object> context = request.context();
         
         // 优先使用conversationId
-        String conversationId = (String) advisorParams.get(CONVERSATION_ID_KEY);
+        String conversationId = (String) context.get(CONVERSATION_ID_KEY);
         if (StringUtils.hasText(conversationId)) {
             return conversationId;
         }
         
         // 其次使用sessionId
-        String sessionId = (String) advisorParams.get(SESSION_ID_KEY);
+        String sessionId = (String) context.get(SESSION_ID_KEY);
         if (StringUtils.hasText(sessionId)) {
             return sessionId;
         }
         
         // 最后尝试从用户消息中提取
-        return request.userText(); // 简化实现，实际可能需要更复杂的逻辑
+        var userMessage = request.prompt().getUserMessage();
+        if (userMessage != null) {
+            return userMessage.getText(); // 简化实现，实际可能需要更复杂的逻辑
+        }
+        
+        return null;
     }
 
     /**
@@ -146,34 +168,40 @@ public class ChatMemoryAdvisor implements CallAdvisor, Ordered {
         log.debug("为会话添加 {} 条历史记忆: conversationId={}", 
                 optimizedHistory.size(), conversationId);
 
-        // 构建新的消息列表
-        List<Message> enhancedMessages = new ArrayList<>();
+        // 构建包含历史消息的新提示
+        var originalPrompt = originalRequest.prompt();
+        var newPrompt = originalPrompt;
         
-        // 添加系统消息（如果存在）
-        originalRequest.messages().stream()
-                .filter(msg -> msg instanceof org.springframework.ai.chat.messages.SystemMessage)
-                .forEach(enhancedMessages::add);
-        
-        // 添加历史消息
-        enhancedMessages.addAll(optimizedHistory);
-        
-        // 添加当前用户消息
-        originalRequest.messages().stream()
-                .filter(msg -> msg instanceof UserMessage)
-                .forEach(enhancedMessages::add);
+        // 如果有历史消息，将其添加到提示中
+        if (!optimizedHistory.isEmpty()) {
+            // 构建包含历史消息的新提示
+            StringBuilder contextBuilder = new StringBuilder();
+            contextBuilder.append("以下是之前的对话历史：\n");
+            
+            for (Message msg : optimizedHistory) {
+                if (msg instanceof UserMessage) {
+                    contextBuilder.append("用户: ").append(getMessageContent(msg)).append("\n");
+                } else if (msg instanceof AssistantMessage) {
+                    contextBuilder.append("助手: ").append(getMessageContent(msg)).append("\n");
+                }
+            }
+            contextBuilder.append("\n请基于以上对话历史回答用户的问题。\n");
+            
+            // 增强系统消息
+            newPrompt = originalPrompt.augmentSystemMessage(msg -> {
+                String existingContent = msg != null ? msg.getText() : "";
+                return new org.springframework.ai.chat.messages.SystemMessage(
+                    existingContent + "\n" + contextBuilder.toString());
+            });
+        }
 
-        // 创建增强的advisor参数
-        Map<String, Object> enhancedAdvisorParams = new HashMap<>(originalRequest.advisorParams());
-        enhancedAdvisorParams.put(MEMORY_CONTEXT_KEY, createMemoryContext(optimizedHistory, conversationId));
+        // 创建增强的上下文
+        Map<String, Object> enhancedContext = new HashMap<>(originalRequest.context());
+        enhancedContext.put(MEMORY_CONTEXT_KEY, createMemoryContext(optimizedHistory, conversationId));
 
         return ChatClientRequest.builder()
-                .messages(enhancedMessages)
-                .userText(originalRequest.userText())
-                .systemText(originalRequest.systemText())
-                .functionNames(originalRequest.functionNames())
-                .functionCallbacks(originalRequest.functionCallbacks())
-                .advisorParams(enhancedAdvisorParams)
-                .chatOptions(originalRequest.chatOptions())
+                .prompt(newPrompt)
+                .context(enhancedContext)
                 .build();
     }
 
@@ -181,20 +209,38 @@ public class ChatMemoryAdvisor implements CallAdvisor, Ordered {
      * 优化历史消息
      */
     private List<Message> optimizeHistoryMessages(List<Message> historyMessages) {
-        List<Message> optimized = new ArrayList<>();
-        int totalTokens = 0;
+        return optimizeHistoryMessages(historyMessages, null);
+    }
+
+    /**
+     * 优化历史消息（支持相关性过滤）
+     */
+    private List<Message> optimizeHistoryMessages(List<Message> historyMessages, String currentQuery) {
+        List<Message> candidates = new ArrayList<>();
         
-        // 从最新的消息开始，逆序添加直到达到token限制
-        for (int i = historyMessages.size() - 1; i >= 0; i--) {
-            Message message = historyMessages.get(i);
-            
+        // 第一步：基础过滤
+        for (Message message : historyMessages) {
             // 跳过系统消息（如果配置不包含）
             if (!includeSystemMessages && 
                 message instanceof org.springframework.ai.chat.messages.SystemMessage) {
                 continue;
             }
-            
-            int messageTokens = estimateTokenCount(message.getContent());
+            candidates.add(message);
+        }
+        
+        // 第二步：相关性过滤（如果启用且有当前查询）
+        if (relevanceFilterEnabled && StringUtils.hasText(currentQuery) && !candidates.isEmpty()) {
+            candidates = filterByRelevance(candidates, currentQuery);
+        }
+        
+        // 第三步：Token限制优化
+        List<Message> optimized = new ArrayList<>();
+        int totalTokens = 0;
+        
+        // 从最新的消息开始，逆序添加直到达到token限制
+        for (int i = candidates.size() - 1; i >= 0; i--) {
+            Message message = candidates.get(i);
+            int messageTokens = estimateTokenCount(getMessageContent(message));
             
             // 检查是否超出上下文窗口
             if (totalTokens + messageTokens > contextWindowTokens) {
@@ -212,6 +258,110 @@ public class ChatMemoryAdvisor implements CallAdvisor, Ordered {
     }
 
     /**
+     * 基于相关性过滤历史消息
+     */
+    private List<Message> filterByRelevance(List<Message> messages, String currentQuery) {
+        try {
+            // 获取当前查询的嵌入向量
+            float[] queryEmbeddingArray = embeddingModel.embed(currentQuery);
+            List<Double> queryEmbedding = new ArrayList<>();
+            for (float f : queryEmbeddingArray) {
+                queryEmbedding.add((double) f);
+            }
+            
+            // 计算每条消息的相关性分数
+            List<MessageWithScore> messagesWithScores = new ArrayList<>();
+            
+            for (Message message : messages) {
+                String content = getMessageContent(message);
+                if (StringUtils.hasText(content)) {
+                    try {
+                        float[] messageEmbeddingArray = embeddingModel.embed(content);
+                        List<Double> messageEmbedding = new ArrayList<>();
+                        for (float f : messageEmbeddingArray) {
+                            messageEmbedding.add((double) f);
+                        }
+                        double similarity = calculateCosineSimilarity(queryEmbedding, messageEmbedding);
+                        
+                        if (similarity >= relevanceThreshold) {
+                            messagesWithScores.add(new MessageWithScore(message, similarity));
+                        }
+                    } catch (Exception e) {
+                        log.warn("计算消息嵌入向量失败，跳过该消息: {}", e.getMessage());
+                    }
+                }
+            }
+            
+            // 按相关性分数排序并限制数量
+            return messagesWithScores.stream()
+                    .sorted(Comparator.comparingDouble(MessageWithScore::getScore).reversed())
+                    .limit(maxRelevantMessages)
+                    .map(MessageWithScore::getMessage)
+                    .collect(Collectors.toList());
+                    
+        } catch (Exception e) {
+            log.error("相关性过滤失败，返回原始消息列表: {}", e.getMessage());
+            return messages;
+        }
+    }
+
+    /**
+     * 获取消息内容
+     */
+    private String getMessageContent(Message message) {
+        if (message instanceof UserMessage) {
+            return ((UserMessage) message).getText();
+        } else if (message instanceof AssistantMessage) {
+            return ((AssistantMessage) message).getText();
+        } else if (message instanceof org.springframework.ai.chat.messages.SystemMessage) {
+            return ((org.springframework.ai.chat.messages.SystemMessage) message).getText();
+        }
+        return "";
+    }
+
+    /**
+     * 计算余弦相似度
+     */
+    private double calculateCosineSimilarity(List<Double> vectorA, List<Double> vectorB) {
+        if (vectorA.size() != vectorB.size()) {
+            throw new IllegalArgumentException("向量维度不匹配");
+        }
+        
+        double dotProduct = 0.0;
+        double normA = 0.0;
+        double normB = 0.0;
+        
+        for (int i = 0; i < vectorA.size(); i++) {
+            dotProduct += vectorA.get(i) * vectorB.get(i);
+            normA += Math.pow(vectorA.get(i), 2);
+            normB += Math.pow(vectorB.get(i), 2);
+        }
+        
+        return dotProduct / (Math.sqrt(normA) * Math.sqrt(normB));
+    }
+
+    /**
+     * 消息与分数的包装类
+     */
+    private static class MessageWithScore {
+        private final Message message;
+        private final double score;
+        
+        public MessageWithScore(Message message, double score) {
+            this.message = message;
+            this.score = score;
+        }
+        
+        public Message getMessage() {
+            return message;
+        }
+        
+        public double getScore() {
+            return score;
+        }
+    }
+
+    /**
      * 保存对话到记忆
      */
     private void saveConversationToMemory(ChatMemory chatMemory, String conversationId, 
@@ -219,21 +369,18 @@ public class ChatMemoryAdvisor implements CallAdvisor, Ordered {
         try {
             List<Message> newMessages = new ArrayList<>();
             
-            // 添加用户消息
-            request.messages().stream()
-                    .filter(msg -> msg instanceof UserMessage)
-                    .forEach(newMessages::add);
+            // 保存用户消息
+            var userMessage = request.prompt().getUserMessage();
+            if (userMessage != null) {
+                newMessages.add(new UserMessage(userMessage.getText()));
+            }
             
-            // 添加助手响应
-            if (response.response() != null && response.response().getResult() != null) {
-                String assistantContent = response.response().getResult().getOutput().getContent();
-                if (StringUtils.hasText(assistantContent)) {
-                    Map<String, Object> metadata = new HashMap<>();
-                    metadata.put("timestamp", System.currentTimeMillis());
-                    metadata.put("model", response.response().getMetadata().getModel());
-                    metadata.put("finishReason", response.response().getResult().getMetadata().getFinishReason());
-                    
-                    newMessages.add(new AssistantMessage(assistantContent, metadata));
+            // 保存助手响应
+            var chatResponse = response.chatResponse();
+            if (chatResponse != null && chatResponse.getResult() != null) {
+                AssistantMessage assistantMessage = chatResponse.getResult().getOutput();
+                if (assistantMessage != null) {
+                    newMessages.add(assistantMessage);
                 }
             }
             
@@ -255,23 +402,19 @@ public class ChatMemoryAdvisor implements CallAdvisor, Ordered {
     private ChatClientResponse enhanceResponseWithMemoryInfo(ChatClientResponse originalResponse, 
                                                          int historyMessageCount, 
                                                          String conversationId) {
-        
-        if (originalResponse.response() == null) {
+        try {
+            // 在Spring AI 1.0.1中，直接返回原始响应
+            // 元数据增强功能可以通过其他方式实现
+            log.debug("聊天记忆处理完成: conversationId={}, historyMessages={}", 
+                    conversationId, historyMessageCount);
+            
+            return originalResponse;
+            
+        } catch (Exception e) {
+            log.error("增强响应失败: conversationId={}, error={}", 
+                    conversationId, e.getMessage(), e);
             return originalResponse;
         }
-
-        // 添加记忆相关的元数据
-        Map<String, Object> enhancedMetadata = new HashMap<>();
-        if (originalResponse.response().getMetadata() != null) {
-            enhancedMetadata.putAll(originalResponse.response().getMetadata());
-        }
-        
-        enhancedMetadata.put("memoryHistoryCount", historyMessageCount);
-        enhancedMetadata.put("conversationId", conversationId);
-        enhancedMetadata.put("memoryAdvisorProcessed", true);
-        
-        // 创建增强的响应（简化实现，实际可能需要更复杂的响应构建）
-        return originalResponse;
     }
 
     /**
@@ -287,7 +430,7 @@ public class ChatMemoryAdvisor implements CallAdvisor, Ordered {
                 .count();
         
         int totalTokens = historyMessages.stream()
-                .mapToInt(msg -> estimateTokenCount(msg.getContent()))
+                .mapToInt(msg -> estimateTokenCount(getMessageContent(msg)))
                 .sum();
         
         return MemoryContext.builder()
@@ -302,38 +445,55 @@ public class ChatMemoryAdvisor implements CallAdvisor, Ordered {
     /**
      * 估算token数量
      */
-    private int estimateTokenCount(String content) {
-        if (content == null) {
+    private int estimateTokenCount(String text) {
+        if (!StringUtils.hasText(text)) {
             return 0;
         }
         // 简单估算：平均每个token约4个字符
-        return content.length() / 4;
+        return (int) Math.ceil(text.length() / 4.0);
     }
 
     /**
      * 获取记忆统计信息
      */
     public ChatMemoryStats getMemoryStats(String conversationId) {
-        if (!StringUtils.hasText(conversationId)) {
-            return null;
-        }
-        
         try {
-            var stats = memoryProvider.getMemoryStats(conversationId);
+            ChatMemory chatMemory = memoryProvider.getChatMemory(conversationId);
+            List<Message> messages = chatMemory.get(conversationId);
+            
+            int userMessages = 0;
+            int assistantMessages = 0;
+            int systemMessages = 0;
+            int totalTokens = 0;
+            
+            for (Message message : messages) {
+                String content = getMessageContent(message);
+                totalTokens += estimateTokenCount(content);
+                
+                if (message instanceof UserMessage) {
+                    userMessages++;
+                } else if (message instanceof AssistantMessage) {
+                    assistantMessages++;
+                } else if (message instanceof org.springframework.ai.chat.messages.SystemMessage) {
+                    systemMessages++;
+                }
+            }
+            
             return ChatMemoryStats.builder()
                     .conversationId(conversationId)
-                    .totalMessages(stats.getTotalMessages())
-                    .userMessages(stats.getUserMessages())
-                    .assistantMessages(stats.getAssistantMessages())
-                    .systemMessages(stats.getSystemMessages())
-                    .totalTokens(stats.getTotalTokens())
-                    .firstMessageAt(stats.getFirstMessageAt())
-                    .lastMessageAt(stats.getLastMessageAt())
+                    .totalMessages(messages.size())
+                    .userMessages(userMessages)
+                    .assistantMessages(assistantMessages)
+                    .systemMessages(systemMessages)
+                    .totalTokens(totalTokens)
                     .build();
+                    
         } catch (Exception e) {
             log.error("获取记忆统计信息失败: conversationId={}, error={}", 
                     conversationId, e.getMessage(), e);
-            return null;
+            return ChatMemoryStats.builder()
+                    .conversationId(conversationId)
+                    .build();
         }
     }
 

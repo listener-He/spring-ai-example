@@ -124,8 +124,8 @@ public class DocumentCompressor {
             // 计算每个句子的重要性分数
             Map<String, Double> sentenceScores = calculateSentenceScores(sentences, content);
             
-            // 选择重要句子
-            int targetSentenceCount = Math.max(1, (int) (sentences.size() * compressionRatio));
+            // 选择重要句子，结合keySentenceRatio配置
+            int targetSentenceCount = Math.max(1, (int) (sentences.size() * compressionRatio * keySentenceRatio));
             List<String> selectedSentences = sentenceScores.entrySet().stream()
                     .sorted(Map.Entry.<String, Double>comparingByValue().reversed())
                     .limit(targetSentenceCount)
@@ -138,6 +138,11 @@ public class DocumentCompressor {
                     .collect(Collectors.toList());
             
             String compressedContent = String.join(" ", orderedSentences);
+            
+            // 检查token限制
+            if (estimateTokenCount(compressedContent) > maxTokensPerDocument) {
+                compressedContent = truncateToTokenLimit(compressedContent, maxTokensPerDocument);
+            }
             
             // 创建压缩后的文档
             Document compressedDoc = createCompressedDocument(doc, compressedContent, "extractive");
@@ -168,7 +173,7 @@ public class DocumentCompressor {
             
             Map<String, Double> sentenceScores = calculateSentenceScores(sentences, content);
             
-            int targetSentenceCount = Math.max(1, (int) (sentences.size() * compressionRatio));
+            int targetSentenceCount = Math.max(1, (int) (sentences.size() * compressionRatio * keySentenceRatio));
             List<String> keySentences = sentenceScores.entrySet().stream()
                     .sorted(Map.Entry.<String, Double>comparingByValue().reversed())
                     .limit(targetSentenceCount)
@@ -177,6 +182,11 @@ public class DocumentCompressor {
             
             // 生成摘要（简化版本）
             String summary = generateSummary(keySentences, content);
+            
+            // 检查token限制
+            if (estimateTokenCount(summary) > maxTokensPerDocument) {
+                summary = truncateToTokenLimit(summary, maxTokensPerDocument);
+            }
             
             Document compressedDoc = createCompressedDocument(doc, summary, "abstractive");
             compressedDocuments.add(compressedDoc);
@@ -437,6 +447,41 @@ public class DocumentCompressor {
         return union.isEmpty() ? 0.0 : (double) intersection.size() / union.size();
     }
 
+    /**
+     * 根据token限制截断文本
+     */
+    private String truncateToTokenLimit(String text, int maxTokens) {
+        if (!StringUtils.hasText(text)) {
+            return text;
+        }
+        
+        int currentTokens = estimateTokenCount(text);
+        if (currentTokens <= maxTokens) {
+            return text;
+        }
+        
+        // 按比例截断
+        double ratio = (double) maxTokens / currentTokens;
+        int targetLength = (int) (text.length() * ratio);
+        
+        if (targetLength >= text.length()) {
+            return text;
+        }
+        
+        // 在句子边界截断
+        String truncated = text.substring(0, targetLength);
+        int lastSentenceEnd = Math.max(
+            Math.max(truncated.lastIndexOf('.'), truncated.lastIndexOf('。')),
+            Math.max(truncated.lastIndexOf('!'), truncated.lastIndexOf('！'))
+        );
+        
+        if (lastSentenceEnd > 0 && lastSentenceEnd > targetLength * 0.7) {
+            return truncated.substring(0, lastSentenceEnd + 1);
+        }
+        
+        return truncated + "...";
+    }
+    
     /**
      * 估算token数量（简化实现）
      */

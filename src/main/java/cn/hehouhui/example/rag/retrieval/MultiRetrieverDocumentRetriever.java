@@ -9,11 +9,16 @@ import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.ai.vectorstore.filter.Filter;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.cache.CacheManager;
+import org.springframework.cache.Cache;
+import org.springframework.data.redis.core.ReactiveRedisTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
+import reactor.core.publisher.Mono;
 
 import jakarta.annotation.PostConstruct;
 import java.time.LocalDateTime;
+import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.stream.Collectors;
@@ -31,13 +36,22 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class MultiRetrieverDocumentRetriever implements DocumentRetriever {
 
-
     private final List<VectorStore> vectorStores;
 
     /**
      * 文档压缩器
      */
     private final DocumentCompressor documentCompressor;
+    
+    /**
+     * Spring缓存管理器
+     */
+    private final CacheManager cacheManager;
+    
+    /**
+     * Redis响应式模板，用于存储统计信息
+     */
+    private final ReactiveRedisTemplate<String, Object> reactiveRedisTemplate;
 
     @Value("${rag.retrieval.multi-retriever.enabled:true}")
     private boolean enabled;
@@ -81,12 +95,21 @@ public class MultiRetrieverDocumentRetriever implements DocumentRetriever {
     // 线程池
     private ExecutorService executorService;
     
-    // 缓存
-    private final Map<String, CachedResult> cache = new ConcurrentHashMap<>();
+    // 缓存实例
+    private Cache vectorSearchCache;
     
-    // 统计信息
+    // 统计信息键前缀
+    private static final String STATS_KEY_PREFIX = "rag:retriever:stats:";
+    private static final String GLOBAL_STATS_KEY = "rag:retriever:stats:global";
+    
+    // 缓存相关常量
+    private static final String CACHE_NAME = "vectorSearch";
+    private static final Duration STATS_CACHE_TTL = Duration.ofHours(24);
+    
+    // 本地统计信息（用于快速访问）
     private final Map<String, RetrieverStats> retrieverStats = new ConcurrentHashMap<>();
     private final GlobalStats globalStats = new GlobalStats();
+    
 
     @PostConstruct
     public void initialize() {
@@ -97,14 +120,32 @@ public class MultiRetrieverDocumentRetriever implements DocumentRetriever {
 
         // 初始化线程池
         if (parallelSearchEnabled) {
+            // 创建虚拟线程池 核心线程为 核心数 * 2048
+            int coreCount = Runtime.getRuntime().availableProcessors() * 2048 * vectorStores.size();
             executorService = Executors.newFixedThreadPool(
-                    Math.min(vectorStores.size(), Runtime.getRuntime().availableProcessors()));
+                coreCount,
+                // 线程命名：便于日志追踪
+                Thread.ofVirtual().name("vector-", 0).factory()
+            );
         }
 
+        // 初始化缓存
+        vectorSearchCache = cacheManager.getCache(CACHE_NAME);
+        if (vectorSearchCache == null) {
+            log.warn("未找到{}缓存配置，将禁用缓存功能", CACHE_NAME);
+            cacheEnabled = false;
+        }
+        
         // 初始化统计信息
         for (int i = 0; i < vectorStores.size(); i++) {
-            retrieverStats.put("store_" + i, new RetrieverStats("store_" + i));
+            String storeId = "store_" + i;
+            retrieverStats.put(storeId, new RetrieverStats(storeId));
+            // 从Redis加载历史统计信息
+            loadStatsFromRedis(storeId).subscribe();
         }
+        
+        // 加载全局统计信息
+        loadGlobalStatsFromRedis().subscribe();
 
         log.info("多源检索器初始化完成，共配置{}个向量存储", vectorStores.size());
     }
@@ -154,12 +195,14 @@ public class MultiRetrieverDocumentRetriever implements DocumentRetriever {
         
         try {
             // 检查缓存
-            if (cacheEnabled) {
-                CachedResult cachedResult = cache.get(cacheKey);
-                if (cachedResult != null && !cachedResult.isExpired()) {
-                    log.debug("从缓存返回检索结果: query={}, results={}", query, cachedResult.getDocuments().size());
+            if (cacheEnabled && vectorSearchCache != null) {
+                @SuppressWarnings("unchecked")
+                List<Document> cachedResult = vectorSearchCache.get(cacheKey, List.class);
+                if (cachedResult != null) {
+                    log.debug("从缓存返回检索结果: query={}, results={}", query, cachedResult.size());
                     globalStats.recordCacheHit();
-                    return new ArrayList<>(cachedResult.getDocuments());
+                    saveGlobalStatsToRedis().subscribe(); // 异步保存统计信息
+                    return new ArrayList<>(cachedResult);
                 }
             }
 
@@ -169,12 +212,15 @@ public class MultiRetrieverDocumentRetriever implements DocumentRetriever {
             List<Document> results = performMultiRetrieval(query, options);
             
             // 缓存结果
-            if (cacheEnabled && !results.isEmpty()) {
-                cache.put(cacheKey, new CachedResult(results, cacheTtlMinutes));
+            if (cacheEnabled && vectorSearchCache != null && !results.isEmpty()) {
+                vectorSearchCache.put(cacheKey, results);
             }
             
             long executionTime = System.currentTimeMillis() - startTime;
             globalStats.recordRetrieval(executionTime, results.size());
+            
+            // 异步保存统计信息到Redis
+            saveGlobalStatsToRedis().subscribe();
             
             log.debug("多源检索完成: query={}, results={}, time={}ms", 
                     query, results.size(), executionTime);
@@ -184,6 +230,9 @@ public class MultiRetrieverDocumentRetriever implements DocumentRetriever {
         } catch (Exception e) {
             long executionTime = System.currentTimeMillis() - startTime;
             globalStats.recordError(executionTime);
+            
+            // 异步保存统计信息到Redis
+            saveGlobalStatsToRedis().subscribe();
             
             log.error("多源检索失败: query={}, error={}", query, e.getMessage(), e);
             
@@ -205,7 +254,7 @@ public class MultiRetrieverDocumentRetriever implements DocumentRetriever {
             return Collections.emptyList();
         }
 
-        List<Document> allResults = new ArrayList<>();
+        List<Document> allResults;
 
         if (parallelSearchEnabled && vectorStores.size() > 1) {
             // 并行检索
@@ -302,6 +351,9 @@ public class MultiRetrieverDocumentRetriever implements DocumentRetriever {
             long executionTime = System.currentTimeMillis() - startTime;
             stats.recordSuccess(executionTime, results.size());
             
+            // 异步保存统计信息到Redis
+            saveStatsToRedis(storeId).subscribe();
+            
             log.debug("从{}检索到{}个文档，耗时{}ms", storeId, results.size(), executionTime);
             
             return results;
@@ -309,6 +361,9 @@ public class MultiRetrieverDocumentRetriever implements DocumentRetriever {
         } catch (Exception e) {
             long executionTime = System.currentTimeMillis() - startTime;
             stats.recordError(executionTime);
+            
+            // 异步保存统计信息到Redis
+            saveStatsToRedis(storeId).subscribe();
             
             log.error("从{}检索失败: {}", storeId, e.getMessage(), e);
             return Collections.emptyList();
@@ -572,7 +627,12 @@ public class MultiRetrieverDocumentRetriever implements DocumentRetriever {
      * 清理过期缓存
      */
     public void cleanupExpiredCache() {
-        cache.entrySet().removeIf(entry -> entry.getValue().isExpired());
+        if (!cacheEnabled || vectorSearchCache == null) {
+            return;
+        }
+        
+        // Spring Cache Manager会自动处理过期，这里只需要记录日志
+        log.debug("缓存清理由CacheManager自动处理");
     }
 
     /**
@@ -586,7 +646,9 @@ public class MultiRetrieverDocumentRetriever implements DocumentRetriever {
                         Map.Entry::getKey,
                         entry -> entry.getValue().toMap()
                 )));
-        stats.put("cache_size", cache.size());
+        stats.put("cacheEnabled", cacheEnabled);
+        stats.put("cacheTtlMinutes", cacheTtlMinutes);
+        stats.put("cacheType", "Spring CacheManager");
         return stats;
     }
 
@@ -642,24 +704,59 @@ public class MultiRetrieverDocumentRetriever implements DocumentRetriever {
     }
 
     /**
-     * 缓存结果
+     * 从Redis加载统计信息
      */
-    private static class CachedResult {
-        private final List<Document> documents;
-        private final LocalDateTime expireTime;
+    private Mono<Void> loadStatsFromRedis(String storeId) {
+        String key = STATS_KEY_PREFIX + storeId;
+        return reactiveRedisTemplate.opsForHash().entries(key)
+                .collectMap(entry -> entry.getKey().toString(), Map.Entry::getValue)
+                .doOnNext(data -> {
+                    if (!data.isEmpty()) {
+                        RetrieverStats stats = retrieverStats.get(storeId);
+                        // 从Redis数据恢复统计信息
+                        // 这里可以根据需要实现具体的恢复逻辑
+                        log.debug("从Redis加载{}的统计信息", storeId);
+                    }
+                })
+                .then();
+    }
 
-        public CachedResult(List<Document> documents, int ttlMinutes) {
-            this.documents = new ArrayList<>(documents);
-            this.expireTime = LocalDateTime.now().plusMinutes(ttlMinutes);
+    /**
+     * 保存统计信息到Redis
+     */
+    private Mono<Void> saveStatsToRedis(String storeId) {
+        String key = STATS_KEY_PREFIX + storeId;
+        RetrieverStats stats = retrieverStats.get(storeId);
+        if (stats != null) {
+            return reactiveRedisTemplate.opsForHash().putAll(key, stats.toMap())
+                    .then(reactiveRedisTemplate.expire(key, STATS_CACHE_TTL))
+                    .then();
         }
+        return Mono.empty();
+    }
 
-        public List<Document> getDocuments() {
-            return documents;
-        }
+    /**
+     * 从Redis加载全局统计信息
+     */
+    private Mono<Void> loadGlobalStatsFromRedis() {
+        return reactiveRedisTemplate.opsForHash().entries(GLOBAL_STATS_KEY)
+                .collectMap(entry -> entry.getKey().toString(), Map.Entry::getValue)
+                .doOnNext(data -> {
+                    if (!data.isEmpty()) {
+                        // 从Redis数据恢复全局统计信息
+                        log.debug("从Redis加载全局统计信息");
+                    }
+                })
+                .then();
+    }
 
-        public boolean isExpired() {
-            return LocalDateTime.now().isAfter(expireTime);
-        }
+    /**
+     * 保存全局统计信息到Redis
+     */
+    private Mono<Void> saveGlobalStatsToRedis() {
+        return reactiveRedisTemplate.opsForHash().putAll(GLOBAL_STATS_KEY, globalStats.toMap())
+                .then(reactiveRedisTemplate.expire(GLOBAL_STATS_KEY, STATS_CACHE_TTL))
+                .then();
     }
 
     /**

@@ -1,23 +1,16 @@
 package cn.hehouhui.example.rag.service;
 
-import cn.hehouhui.example.rag.config.CacheConfiguration;
 import cn.hehouhui.example.rag.dto.SessionQueryRequest;
 import cn.hehouhui.example.rag.dto.StreamAnswerResponse;
 import cn.hehouhui.example.rag.memory.ElasticsearchChatMemoryProvider;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
-// AdvisorChainFactory removed in Spring AI 1.0.1
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.document.Document;
-import org.springframework.ai.rag.retrieval.search.DocumentRetriever;
-import org.springframework.ai.vectorstore.SearchRequest;
-import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.ai.rag.Query;
+import org.springframework.ai.rag.retrieval.search.DocumentRetriever;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -40,12 +33,11 @@ import java.util.stream.Collectors;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class RagService {
 
     private final ChatClient chatClient;
 
-    @Qualifier("multiRetrieverDocumentRetriever")
+
     private final DocumentRetriever documentRetriever;
 
     private final ElasticsearchChatMemoryProvider memoryProvider;
@@ -63,6 +55,13 @@ public class RagService {
     private boolean enablePerformanceTracking;
 
     private final AtomicLong messageIdCounter = new AtomicLong(0);
+
+    public RagService(ChatClient chatClient, @Qualifier("multiRetrieverDocumentRetriever") DocumentRetriever documentRetriever, ElasticsearchChatMemoryProvider memoryProvider, RagCacheService cacheService) {
+        this.chatClient = chatClient;
+        this.documentRetriever = documentRetriever;
+        this.memoryProvider = memoryProvider;
+        this.cacheService = cacheService;
+    }
 
     /**
      * 流式问答
@@ -205,7 +204,7 @@ public class RagService {
 
                 // 使用ChatClient进行流式生成
                 return chatClient.prompt()
-                    .user(prompt)
+                    .messages(userMessage)
                     .stream()
                     .chatResponse()
                     .map(chatResponse -> convertToChatResponse(request.getSessionId(), chatResponse))
@@ -311,24 +310,38 @@ public class RagService {
     public Mono<Map<String, Object>> getSessionHistory(String sessionId, int page, int size) {
         log.info("获取会话历史: sessionId={}, page={}, size={}", sessionId, page, size);
 
+        String cacheKey = "session_history:" + sessionId + ":" + page + ":" + size;
+
         return Mono.fromCallable(() -> {
-                List<Message> messages = memoryProvider.getChatMemory(sessionId).get(sessionId); // 获取会话消息
-
-                // 分页处理
-                int start = page * size;
-                int end = Math.min(start + size, messages.size());
-                List<Message> pageMessages = messages.subList(start, end);
-
-                Map<String, Object> result = new HashMap<>();
-                result.put("sessionId", sessionId);
-                result.put("messages", pageMessages);
-                result.put("page", page);
-                result.put("size", size);
-                result.put("total", messages.size());
-                result.put("totalPages", (messages.size() + size - 1) / size);
-
-                return result;
+                // 先尝试从缓存获取
+                @SuppressWarnings("unchecked")
+                Map<String, Object> cached = (Map<String, Object>) cacheService.getCachedSessionMemory(cacheKey, Map.class);
+                return cached;
             })
+            .filter(Objects::nonNull)
+            .switchIfEmpty(Mono.defer(() -> {
+                return Mono.fromCallable(() -> {
+                    List<Message> messages = memoryProvider.getChatMemory(sessionId).get(sessionId); // 获取会话消息
+
+                    // 分页处理
+                    int start = page * size;
+                    int end = Math.min(start + size, messages.size());
+                    List<Message> pageMessages = messages.subList(start, end);
+
+                    Map<String, Object> result = new HashMap<>();
+                    result.put("sessionId", sessionId);
+                    result.put("messages", pageMessages);
+                    result.put("page", page);
+                    result.put("size", size);
+                    result.put("total", messages.size());
+                    result.put("totalPages", (messages.size() + size - 1) / size);
+
+                    // 缓存会话历史
+                    cacheService.cacheSessionMemory(cacheKey, result, Duration.ofMinutes(10));
+
+                    return result;
+                });
+            }))
             .onErrorResume(throwable -> {
                 log.error("获取会话历史异常: sessionId={}, error={}", sessionId, throwable.getMessage(), throwable);
                 return Mono.just(Map.of("error", throwable.getMessage()));
@@ -396,9 +409,40 @@ public class RagService {
      */
     public Mono<String> warmupCache() {
         return Mono.fromCallable(() -> {
-                // 缓存预热逻辑
                 log.info("开始缓存预热");
-                return "缓存预热完成";
+
+                // 准备预热数据
+                Map<String, Object> warmupData = new HashMap<>();
+
+                // 预热常用查询的检索结果
+                List<String> commonQueries = Arrays.asList(
+                    "什么是人工智能",
+                    "机器学习的基本概念",
+                    "深度学习应用场景"
+                );
+
+                for (String query : commonQueries) {
+                    try {
+                        Query ragQuery = new Query(query);
+                        List<Document> documents = documentRetriever.retrieve(ragQuery);
+                        String cacheKey = "retrieval:warmup:" + query.hashCode();
+                        warmupData.put(cacheKey, documents);
+                        log.debug("准备预热查询缓存: {}", query);
+                    } catch (Exception e) {
+                        log.warn("预热查询失败: {}, error: {}", query, e.getMessage());
+                    }
+                }
+
+                // 添加系统配置缓存
+                warmupData.put("system:config:timeout", defaultTimeoutMs);
+                warmupData.put("system:config:retry", maxRetryAttempts);
+                warmupData.put("system:config:performance", enablePerformanceTracking);
+
+                // 调用RagCacheService的预热方法
+                cacheService.warmupCache(warmupData);
+
+                log.info("缓存预热完成，预热了 {} 个缓存项", warmupData.size());
+                return "缓存预热完成，预热了 " + warmupData.size() + " 个缓存项";
             })
             .onErrorResume(throwable -> {
                 log.error("缓存预热异常: {}", throwable.getMessage(), throwable);

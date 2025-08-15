@@ -1,5 +1,6 @@
 package cn.hehouhui.example.rag.advisor;
 
+import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
@@ -7,10 +8,13 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.Ordered;
 import org.springframework.stereotype.Component;
 
-import javax.annotation.PostConstruct;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 
 /**
@@ -122,6 +126,63 @@ public class AdvisorChain {
                 .filter(this::isAdvisorEnabled)
                 .filter(this::isCircuitBreakerOpen)
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * 执行Advisor链，支持重试和超时控制
+     */
+    public void executeAdvisorChain(Runnable advisorExecution, String advisorName) {
+        if (!enabled) {
+            return;
+        }
+
+        int attempts = 0;
+        long startTime = System.currentTimeMillis();
+        
+        while (attempts < (retryEnabled ? maxRetryAttempts : 1)) {
+            attempts++;
+            
+            try {
+                // 检查超时
+                if (System.currentTimeMillis() - startTime > timeoutMs) {
+                    throw new RuntimeException("Advisor执行超时: " + advisorName);
+                }
+                
+                // 执行Advisor
+                if (parallelExecutionEnabled) {
+                    // 并行执行逻辑
+                    executeAdvisorInParallel(advisorExecution, advisorName);
+                } else {
+                    // 串行执行
+                    advisorExecution.run();
+                }
+                
+                // 执行成功，记录统计信息
+                long executionTime = System.currentTimeMillis() - startTime;
+                recordAdvisorExecution(advisorName, executionTime, true, null);
+                return;
+                
+            } catch (Exception e) {
+                long executionTime = System.currentTimeMillis() - startTime;
+                String errorMsg = e.getMessage();
+                
+                if (attempts >= (retryEnabled ? maxRetryAttempts : 1)) {
+                    // 最后一次尝试失败，记录错误
+                    recordAdvisorExecution(advisorName, executionTime, false, errorMsg);
+                    log.error("Advisor执行失败，已达到最大重试次数: {} (attempts: {})", advisorName, attempts, e);
+                    throw e;
+                } else {
+                    // 重试
+                    log.warn("Advisor执行失败，准备重试: {} (attempt: {}/{})", advisorName, attempts, maxRetryAttempts, e);
+                    try {
+                        Thread.sleep(1000 * attempts); // 指数退避
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        throw new RuntimeException("重试等待被中断", ie);
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -348,6 +409,26 @@ public class AdvisorChain {
             } else {
                 state.recordFailure();
             }
+        }
+    }
+    
+    /**
+     * 并行执行Advisor
+     */
+    private void executeAdvisorInParallel(Runnable advisorExecution, String advisorName) {
+        CompletableFuture<Void> future = CompletableFuture.runAsync(advisorExecution);
+        
+        try {
+            // 设置超时时间
+            future.get(timeoutMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("Advisor并行执行被中断: " + advisorName, e);
+        } catch (ExecutionException e) {
+            throw new RuntimeException("Advisor并行执行异常: " + advisorName, e.getCause());
+        } catch (TimeoutException e) {
+            future.cancel(true);
+            throw new RuntimeException("Advisor并行执行超时: " + advisorName, e);
         }
     }
     
