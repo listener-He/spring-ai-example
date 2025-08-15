@@ -24,9 +24,6 @@ import java.util.concurrent.ConcurrentHashMap;
 @RequiredArgsConstructor
 public class ModelConfigService {
 
-    private final ChatModel chatModel;
-
-    private final EmbeddingModel embeddingModel;
 
     @Value("${spring.ai.openai.chat.model:gpt-3.5-turbo}")
     private String defaultChatModel;

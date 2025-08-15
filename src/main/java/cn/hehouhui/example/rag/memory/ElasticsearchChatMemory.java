@@ -356,6 +356,12 @@ public class ElasticsearchChatMemory implements ChatMemory {
 
     /**
      * 压缩内容
+     * 
+     * <p>对较长的内容进行压缩以节省存储空间。对于长度小于100字符的内容不进行压缩。
+     * 使用Base64编码作为简单的压缩实现，在实际项目中可以替换为更高效的压缩算法。
+     * 
+     * @param content 待压缩的原始内容
+     * @return 压缩后的内容，如果压缩失败则返回原始内容
      */
     private String compressContent(String content) {
         // 简单的压缩实现，实际项目中可以使用更高效的压缩算法
@@ -374,6 +380,12 @@ public class ElasticsearchChatMemory implements ChatMemory {
 
     /**
      * 解压缩内容
+     * 
+     * <p>将压缩过的内容进行解压缩还原为原始内容。
+     * 如果解压缩过程中出现异常，则返回压缩前的内容。
+     * 
+     * @param compressedContent 压缩后的内容
+     * @return 解压缩后的原始内容
      */
     private String decompressContent(String compressedContent) {
         try {
@@ -387,6 +399,11 @@ public class ElasticsearchChatMemory implements ChatMemory {
 
     /**
      * 序列化元数据
+     * 
+     * <p>将元数据Map对象序列化为JSON字符串格式，便于存储。
+     * 
+     * @param metadata 待序列化的元数据Map对象
+     * @return 序列化后的JSON字符串，如果序列化失败或元数据为空则返回null
      */
     private String serializeMetadata(Map<String, Object> metadata) {
         if (metadata == null || metadata.isEmpty()) {
@@ -403,6 +420,11 @@ public class ElasticsearchChatMemory implements ChatMemory {
 
     /**
      * 反序列化元数据
+     * 
+     * <p>将JSON格式的元数据字符串反序列化为Map对象。
+     * 
+     * @param metadataJson 待反序列化的JSON字符串
+     * @return 反序列化后的元数据Map对象，如果反序列化失败则返回空Map
      */
     @SuppressWarnings("unchecked")
     private Map<String, Object> deserializeMetadata(String metadataJson) {
@@ -420,6 +442,12 @@ public class ElasticsearchChatMemory implements ChatMemory {
 
     /**
      * 估算token数量
+     * 
+     * <p>根据内容长度估算所需的token数量。采用简单的估算方式：
+     * 平均每个token约4个字符。
+     * 
+     * @param content 待估算的内容
+     * @return 估算的token数量
      */
     private Integer estimateTokenCount(String content) {
         if (content == null) {

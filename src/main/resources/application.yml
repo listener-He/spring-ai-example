@@ -26,36 +26,11 @@ spring:
       time-to-live: 1800000  # 30分钟
       cache-null-values: false
 
-  # AI配置
-  ai:
-    openai:
-      base-url: https://ark.cn-beijing.volces.com
-      api-key: ${api-key}
-      chat:
-        options:
-          model: deepseek-r1-distill-qwen-32b-250120
-          temperature: 0.3
-        completions-path: /api/v3/chat/completions
-      embedding:
-        api-key:
-        base-url: https://ark.cn-beijing.volces.com
-        embeddings-path: /api/v3/embeddings
-        options:
-          model: doubao-embedding-large-text-240915
-        metadata-mode: all # 元数据模式
-
-    # 向量存储配置
-    vectorstore:
-      elasticsearch:
-        url: ${ELASTICSEARCH_URL:http://localhost:9200}
-        index-name: ${ELASTICSEARCH_INDEX:rag_documents}
-        dimensions: 1536
 
 # 服务器配置
 server:
   port: 8080
-  servlet:
-    context-path: /api
+
 
 # 日志配置
 logging:
@@ -72,29 +47,6 @@ logging:
     max-size: 100MB
     max-history: 30
 
-# RAG配置
-rag:
-  # 检索配置
-  retrieval:
-    max-results: 10
-    similarity-threshold: 0.7
-    cache:
-      enabled: true
-      ttl-minutes: 30
-    fallback:
-      enabled: true
-      max-retries: 3
-  
-  # 会话记忆配置
-  memory:
-    enabled: true
-    max-history-messages: 20
-    retention-days: 30
-    elasticsearch:
-      index-name: chat_memory
-      max-messages-per-session: 100
-      compression-enabled: true
-
 # 管理端点配置
 management:
   endpoints:
@@ -109,49 +61,79 @@ management:
       export:
         enabled: true
 
+
+
+# ==================== Spring AI配置 ====================
 ---
-# 开发环境配置
 spring:
-  config:
-    activate:
-      on-profile: dev
+  ai:
+    openai:
+      base-url: https://ark.cn-beijing.volces.com
+      api-key: ${OPENAI_API_KEY}  # OpenAI API密钥，从环境变量获取
+      chat:
+        options:
+          model: deepseek-r1-distill-qwen-32b-250120  # 使用的OpenAI模型
+          temperature: 0.7  # 生成文本的随机性，值越高越随机
+        completions-path: /api/v3/chat/completions
+      embedding:
+        api-key: ${OPENAI_API_KEY}
+        base-url: https://ark.cn-beijing.volces.com
+        embeddings-path: /api/v3/embeddings
+        options:
+          model:  doubao-embedding-large-text-240915  # 使用的嵌入模型
+    
+    # ==================== 向量存储配置 ====================
+    vectorstore:
+      pgvector:
+        dimensions: 1536  # 向量维度，需与嵌入模型输出维度一致
+        remove-existing-vector-store-table: false  # 是否删除已存在的向量存储表
+      
+      elasticsearch:
+        url: ${ELASTICSEARCH_URL:http://localhost:9200}
+        index-name: ${ELASTICSEARCH_INDEX:rag_documents}  # Elasticsearch索引名称
+        dimensions: 1536  # 向量维度
+
+# ==================== RAG相关配置 ====================
+rag:
+  # Advisor相关配置
+  advisor:
+    retrieval:
+      top-k: 5  # 检索返回的文档数量
+      similarity-threshold: 0.7  # 相似度阈值，低于此值的文档会被过滤
+    memory:
+      max-tokens: 4000  # 聊天记忆中最大token数
   
-  # 开发环境Redis配置
-  data:
-    redis:
-      host: localhost
-      port: 6379
-      database: 1
+  # 缓存相关配置
+  cache:
+    enabled: true  # 是否启用缓存
+    ttl:
+      default: 3600  # 默认缓存过期时间(秒)
+      retrieval: 1800  # 检索结果缓存过期时间(秒)
+  
+  # 重试机制配置
+  retry:
+    max-attempts: 3  # 最大重试次数
+    backoff:
+      initial-delay: 1000  # 初始延迟(毫秒)
+      multiplier: 2.0  # 延迟倍数
+  # 检索配置
+  retrieval:
+    max-results: 10
+    similarity-threshold: 0.7
+    cache:
+      enabled: true
+      ttl-minutes: 30
+    fallback:
+      enabled: true
+      max-retries: 3
 
-# 开发环境日志级别
-logging:
-  level:
-    cn.hehouhui.example: DEBUG
-    org.springframework.ai: DEBUG
-    org.springframework.cache: DEBUG
+  # 会话记忆配置
+  memory:
+    enabled: true
+    max-history-messages: 20
+    retention-days: 30
+    elasticsearch:
+      index-name: chat_memory
+      max-messages-per-session: 100
+      compression-enabled: true
 
----
-# 生产环境配置
-spring:
-  config:
-    activate:
-      on-profile: prod
-
-  # 生产环境Redis配置
-  data:
-    redis:
-      host: ${REDIS_HOST:localhost}
-      port: ${REDIS_PORT:6379}
-      password: ${REDIS_PASSWORD:}
-      database: ${REDIS_DATABASE:0}
-      ssl:
-        enabled: ${REDIS_SSL:false}
-
-# 生产环境日志级别
-logging:
-  level:
-    cn.hehouhui.example: INFO
-    org.springframework.ai: WARN
-    root: WARN
-  file:
-    name: /var/log/spring-ai-example/application.log

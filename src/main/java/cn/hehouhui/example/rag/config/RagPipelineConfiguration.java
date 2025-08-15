@@ -42,8 +42,9 @@ public class RagPipelineConfiguration {
 
     /**
      * 压缩查询转换器（多轮对话场景）
-     * 压缩历史对话以适应模型上下文限制
-     *
+     * 
+     * <p>压缩历史对话以适应模型上下文限制，避免超出模型token限制。
+     * 
      * @return 配置好的压缩查询转换器
      */
     @Bean
@@ -57,110 +58,82 @@ public class RagPipelineConfiguration {
 
     /**
      * 重写查询转换器（优化查询精度）
-     * 优化用户查询以提高检索准确性
-     *
+     * 
+     * <p>优化用户查询以提高检索准确性，通过语义理解和重写提升检索质量。
+     * 
      * @return 配置好的重写查询转换器
      */
     @Bean
     public QueryTransformer rewriteQueryTransformer() {
         return RewriteQueryTransformer.builder()
             .chatClientBuilder(chatClientBuilder)
-//            .preserveHistory(true)  // 保留压缩后的历史
             .build();
     }
 
     /**
      * 多查询扩展器（提升召回率）
-     * 生成多个查询变体以提高文档召回率
-     *
+     * 
+     * <p>通过生成多个相关查询来扩展原始查询，从而提高检索的召回率。
+     * 
      * @return 配置好的多查询扩展器
      */
     @Bean
     public QueryExpander multiQueryExpander() {
         return MultiQueryExpander.builder()
             .chatClientBuilder(chatClientBuilder)
-            .numberOfQueries(3)  // 生成 3 个变体查询
-            .includeOriginal(false)  // 不包含原始查询
-//            .temperature(0.5)  // 降低随机性
-//            .timeout(Duration.ofSeconds(3))  // 扩展超时时间
-//            .executor(ragExecutor)  // 并行执行查询扩展
+            .queryCount(3)  // 生成3个扩展查询
             .build();
     }
 
     /**
-     * PostgreSQL 文档检索器
-     *
-     * @return 配置好的 PG 向量存储检索器
-     */
-    @Bean
-    public DocumentRetriever pgVectorDocumentRetriever() {
-        // 创建一个动态过滤表达式，可以根据运行时条件进行过滤
-        Supplier<Filter.Expression> dynamicFilter = () -> {
-            // 在生产环境中，这里可以根据用户角色、时间、或其他上下文信息构建过滤条件
-            // 示例：只检索特定类型的文档
-            FilterExpressionBuilder builder = new FilterExpressionBuilder();
-            return builder.and(
-                builder.eq("status", "published"),
-                builder.gte("version", "1.0")
-            ).build();
-        };
-
-        return VectorStoreDocumentRetriever.builder()
-            .vectorStore(pgVectorStore)
-            .topK(5)  // 召回 top5 文档
-            .similarityThreshold(0.7)  // 相似度阈值
-            .filterExpression(dynamicFilter) // 使用动态过滤表达式
-            .build();
-    }
-
-    /**
-     * Elasticsearch 文档检索器
-     *
-     * @return 配置好的 ES 向量存储检索器
-     */
-    @Bean
-    public DocumentRetriever elasticsearchDocumentRetriever() {
-        // 使用 Filter.Expression 构建过滤条件
-        FilterExpressionBuilder builder = new FilterExpressionBuilder();
-        Filter.Expression expression = builder.and(
-            builder.in("source_type", "user_manual", "technical_document"),
-            builder.and(builder.eq("visibility", "public"),
-                builder.gte("created_date", "2024-01-01"))
-        ).build();
-        return VectorStoreDocumentRetriever.builder()
-            .vectorStore(elasticsearchVectorStore)
-            .filterExpression(expression)
-            .topK(5)  // 召回 top5 文档
-            .similarityThreshold(0.7)  // 相似度阈值
-            .build();
-    }
-
-    /**
-     * 多源文档检索器
-     * 组合 PG 和 ES 检索器进行多源检索
-     *
-     * @return 配置好的多源检索器
-     */
-    // @Bean
-    public DocumentRetriever multiSourceDocumentRetriever() {
-        // MultiRetrieverDocumentRetriever使用@Component注解自动注册
-        // 这里不需要手动创建Bean，Spring会自动注入List<VectorStore>和DocumentCompressor
-        return null; // 让Spring自动处理依赖注入
-    }
-
-    /**
-     * 文档合并器（去重与排序）
-     * 合并多个检索器的结果并去重
-     *
+     * 文档合并器（整合检索结果）
+     * 
+     * <p>将来自不同来源或不同查询的检索结果进行合并和去重处理。
+     * 
      * @return 配置好的文档合并器
      */
     @Bean
     public DocumentJoiner concatenationDocumentJoiner() {
         return new ConcatenationDocumentJoiner();
-//        return ConcatenationDocumentJoiner.builder()
-//            .deduplicationStrategy(DeduplicationStrategy.SEMANTIC_SIMILARITY)  // 语义去重
-//            .similarityThreshold(0.9)  // 语义去重阈值
-//            .topK(3)  // 合并后保留 top3 文档
-//            .build();
     }
+
+    /**
+     * 向量存储文档检索器（PostgreSQL向量存储）
+     * 
+     * <p>基于PostgreSQL向量存储的文档检索器，用于从向量数据库中检索相关文档。
+     * 
+     * @return 配置好的向量存储文档检索器
+     */
+    @Bean
+    @Qualifier("pgVectorDocumentRetriever")
+    public DocumentRetriever pgVectorDocumentRetriever() {
+        return VectorStoreDocumentRetriever.builder()
+            .vectorStore(pgVectorStore)
+            .searchRequestSupplier(() -> SearchRequest.defaults()
+                .withTopK(retrievalTopK)
+                .withSimilarityThreshold(similarityThreshold)
+                .withFilter(FilterExpressionBuilder.builder()
+                    .eq("status", "published")
+                    .build()))
+            .build();
+    }
+
+    /**
+     * 向量存储文档检索器（Elasticsearch向量存储）
+     * 
+     * <p>基于Elasticsearch向量存储的文档检索器，用于从向量数据库中检索相关文档。
+     * 
+     * @return 配置好的向量存储文档检索器
+     */
+    @Bean
+    @Qualifier("elasticsearchDocumentRetriever")
+    public DocumentRetriever elasticsearchDocumentRetriever() {
+        return VectorStoreDocumentRetriever.builder()
+            .vectorStore(elasticsearchVectorStore)
+            .searchRequestSupplier(() -> SearchRequest.defaults()
+                .withTopK(retrievalTopK)
+                .withSimilarityThreshold(similarityThreshold))
+            .build();
+    }
+
 }

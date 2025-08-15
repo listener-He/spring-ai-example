@@ -390,6 +390,17 @@ public class RagService {
 
     /**
      * 获取系统统计信息
+     * 
+     * <p>收集并返回当前RAG服务的各种运行时统计信息，包括：
+     * <ul>
+     *   <li>timestamp - 当前统计信息生成的时间</li>
+     *   <li>messageIdCounter - 已处理消息的总数</li>
+     *   <li>defaultTimeoutMs - 请求的默认超时设置(毫秒)</li>
+     *   <li>maxRetryAttempts - 请求失败时的最大重试次数</li>
+     *   <li>performanceTrackingEnabled - 是否启用了性能跟踪功能</li>
+     * </ul>
+     * 
+     * @return 包含系统统计信息的Map对象的Mono响应
      */
     public Mono<Map<String, Object>> getSystemStats() {
         return Mono.fromCallable(() -> {
@@ -406,6 +417,22 @@ public class RagService {
 
     /**
      * 预热缓存
+     * 
+     * <p>预热系统缓存以提高后续请求的响应速度。该方法会：
+     * <ol>
+     *   <li>准备常用查询的检索结果缓存</li>
+     *   <li>缓存系统配置信息</li>
+     *   <li>调用缓存服务的预热方法</li>
+     * </ol>
+     * 
+     * <p>预热的查询包括：
+     * <ul>
+     *   <li>"什么是人工智能"</li>
+     *   <li>"机器学习的基本概念"</li>
+     *   <li>"深度学习应用场景"</li>
+     * </ul>
+     * 
+     * @return 描述预热结果的字符串信息的Mono响应
      */
     public Mono<String> warmupCache() {
         return Mono.fromCallable(() -> {
