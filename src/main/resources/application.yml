@@ -1,0 +1,157 @@
+# Spring AI RAG 示例应用配置
+spring:
+  application:
+    name: spring-ai-example
+  profiles:
+    active: dev
+
+  # Redis配置
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      database: 0
+      timeout: 2000ms
+      lettuce:
+        pool:
+          max-active: 8
+          max-idle: 8
+          min-idle: 0
+          max-wait: -1ms
+
+  # 缓存配置
+  cache:
+    type: redis
+    redis:
+      time-to-live: 1800000  # 30分钟
+      cache-null-values: false
+
+  # AI配置
+  ai:
+    openai:
+      base-url: https://ark.cn-beijing.volces.com
+      api-key: ${api-key}
+      chat:
+        options:
+          model: deepseek-r1-distill-qwen-32b-250120
+          temperature: 0.3
+        completions-path: /api/v3/chat/completions
+      embedding:
+        api-key:
+        base-url: https://ark.cn-beijing.volces.com
+        embeddings-path: /api/v3/embeddings
+        options:
+          model: doubao-embedding-large-text-240915
+        metadata-mode: all # 元数据模式
+
+    # 向量存储配置
+    vectorstore:
+      elasticsearch:
+        url: ${ELASTICSEARCH_URL:http://localhost:9200}
+        index-name: ${ELASTICSEARCH_INDEX:rag_documents}
+        dimensions: 1536
+
+# 服务器配置
+server:
+  port: 8080
+  servlet:
+    context-path: /api
+
+# 日志配置
+logging:
+  level:
+    cn.hehouhui.example: DEBUG
+    org.springframework.ai: INFO
+    org.elasticsearch: WARN
+    redis.clients.jedis: WARN
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
+    file: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
+  file:
+    name: logs/spring-ai-example.log
+    max-size: 100MB
+    max-history: 30
+
+# RAG配置
+rag:
+  # 检索配置
+  retrieval:
+    max-results: 10
+    similarity-threshold: 0.7
+    cache:
+      enabled: true
+      ttl-minutes: 30
+    fallback:
+      enabled: true
+      max-retries: 3
+  
+  # 会话记忆配置
+  memory:
+    enabled: true
+    max-history-messages: 20
+    retention-days: 30
+    elasticsearch:
+      index-name: chat_memory
+      max-messages-per-session: 100
+      compression-enabled: true
+
+# 管理端点配置
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: when-authorized
+  prometheus:
+    metrics:
+      export:
+        enabled: true
+
+---
+# 开发环境配置
+spring:
+  config:
+    activate:
+      on-profile: dev
+  
+  # 开发环境Redis配置
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      database: 1
+
+# 开发环境日志级别
+logging:
+  level:
+    cn.hehouhui.example: DEBUG
+    org.springframework.ai: DEBUG
+    org.springframework.cache: DEBUG
+
+---
+# 生产环境配置
+spring:
+  config:
+    activate:
+      on-profile: prod
+
+  # 生产环境Redis配置
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      database: ${REDIS_DATABASE:0}
+      ssl:
+        enabled: ${REDIS_SSL:false}
+
+# 生产环境日志级别
+logging:
+  level:
+    cn.hehouhui.example: INFO
+    org.springframework.ai: WARN
+    root: WARN
+  file:
+    name: /var/log/spring-ai-example/application.log

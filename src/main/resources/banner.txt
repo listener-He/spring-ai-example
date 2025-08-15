@@ -1,0 +1,24 @@
+____             _                    _    ___   ____      _    ____ 
+ / ___| _ __  _ __(_)_ __   __ _       / \  |_ _| |  _ \    / \  / ___|
+ \___ \| '_ \| '__| | '_ \ / _` |     / _ \  | |  | |_) |  / _ \| |  _ 
+  ___) | |_) | |  | | | | | (_| |    / ___ \ | |  |  _ <  / ___ \ |_| |
+ |____/| .__/|_|  |_|_| |_|\__, |   /_/   \_\___|_|_| \_\/_/   \_\____|
+       |_|                |___/                                       
+
+ :: Spring AI RAG Example :: Running on Spring Boot ${spring-boot.version}
+ :: Powered by Spring AI Framework :: 
+
+[INFO] Application: ${spring.application.name}
+[INFO] Active Profile: ${spring.profiles.active:default}
+[INFO] Server Port: ${server.port:8080}
+[INFO] Context Path: ${server.servlet.context-path:/}
+
+=== Features ===
+✓ Multi-Source Document Retrieval
+✓ Elasticsearch Vector Store
+✓ Redis Caching & Statistics
+✓ Chat Memory Management
+✓ Performance Monitoring
+✓ RESTful API Endpoints
+
+=== Ready to serve RAG requests ===
