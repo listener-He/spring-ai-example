@@ -1,8 +1,8 @@
 package cn.hehouhui.example.rag.config;
 
 import cn.hehouhui.example.rag.service.ModelConfigService;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
 import org.springframework.ai.chat.model.ChatModel;
@@ -21,13 +21,18 @@ import java.util.List;
  * @author HeHui
  * @date 2025-08-15
  */
-@Slf4j
 @Configuration
-@RequiredArgsConstructor
 public class ChatClientConfiguration {
+
+    private static final Logger log = LoggerFactory.getLogger(ChatClientConfiguration.class);
 
     private final ChatModel chatModel;
     private final ModelConfigService modelConfigService;
+
+    public ChatClientConfiguration(ChatModel chatModel, ModelConfigService modelConfigService) {
+        this.chatModel = chatModel;
+        this.modelConfigService = modelConfigService;
+    }
 
     /**
      * 创建主要的ChatClient Bean，集成ModelConfigService

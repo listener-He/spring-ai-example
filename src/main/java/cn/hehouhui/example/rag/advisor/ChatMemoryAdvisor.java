@@ -1,9 +1,9 @@
 package cn.hehouhui.example.rag.advisor;
 
 import cn.hehouhui.example.rag.memory.ElasticsearchChatMemoryProvider;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisorChain;
 import org.springframework.ai.chat.client.ChatClientRequest;
 import org.springframework.ai.chat.client.ChatClientResponse;
@@ -31,13 +31,18 @@ import java.util.Comparator;
  * @author HeHui
  * @date 2025-08-15
  */
-@Slf4j
 @Component
-@RequiredArgsConstructor
 public class ChatMemoryAdvisor implements CallAdvisor, Ordered {
+
+    private static final Logger log = LoggerFactory.getLogger(ChatMemoryAdvisor.class);
 
     private final ElasticsearchChatMemoryProvider memoryProvider;
     private final EmbeddingModel embeddingModel;
+
+    public ChatMemoryAdvisor(ElasticsearchChatMemoryProvider memoryProvider, EmbeddingModel embeddingModel) {
+        this.memoryProvider = memoryProvider;
+        this.embeddingModel = embeddingModel;
+    }
 
     @Value("${rag.advisor.memory.max-history-messages:20}")
     private int maxHistoryMessages;

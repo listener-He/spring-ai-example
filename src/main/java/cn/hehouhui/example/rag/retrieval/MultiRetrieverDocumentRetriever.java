@@ -1,7 +1,7 @@
 package cn.hehouhui.example.rag.retrieval;
 
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.rag.Query;
 import org.springframework.ai.rag.retrieval.search.DocumentRetriever;
@@ -26,10 +26,10 @@ import java.util.stream.Collectors;
  * @author HeHui
  * @date 2025-08-15
  */
-@Slf4j
 @Component
-@RequiredArgsConstructor
 public class MultiRetrieverDocumentRetriever implements DocumentRetriever {
+
+    private static final Logger log = LoggerFactory.getLogger(MultiRetrieverDocumentRetriever.class);
 
 
     private final List<VectorStore> vectorStores;
@@ -38,6 +38,11 @@ public class MultiRetrieverDocumentRetriever implements DocumentRetriever {
      * 文档压缩器
      */
     private final DocumentCompressor documentCompressor;
+
+    public MultiRetrieverDocumentRetriever(List<VectorStore> vectorStores, DocumentCompressor documentCompressor) {
+        this.vectorStores = vectorStores;
+        this.documentCompressor = documentCompressor;
+    }
 
     @Value("${rag.retrieval.multi-retriever.enabled:true}")
     private boolean enabled;

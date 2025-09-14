@@ -7,8 +7,6 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -25,15 +23,18 @@ import java.util.Map;
  * @author HeHui
  * @date 2025-08-15
  */
-@Slf4j
 @RestController
 @RequestMapping("/api/v1")
-@RequiredArgsConstructor
 @Tag(name = "RAG检索", description = "检索增强生成问答接口")
 public class RagController {
     
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(RagController.class);
 
     private final RagService ragService;
+
+    public RagController(RagService ragService) {
+        this.ragService = ragService;
+    }
 
     /**
      * 流式问答接口

@@ -12,9 +12,11 @@ import org.springframework.ai.rag.retrieval.join.DocumentJoiner;
 import org.springframework.ai.rag.retrieval.search.DocumentRetriever;
 import org.springframework.ai.rag.retrieval.search.VectorStoreDocumentRetriever;
 import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.filter.Filter;
 import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -33,6 +35,12 @@ public class RagPipelineConfiguration {
     private final VectorStore pgVectorStore;
     private final VectorStore elasticsearchVectorStore;
     private final ChatClient.Builder chatClientBuilder;
+    
+    @Value("${rag.retrieval.top-k:10}")
+    private int retrievalTopK;
+    
+    @Value("${rag.retrieval.similarity-threshold:0.7}")
+    private double similarityThreshold;
 
     public RagPipelineConfiguration(@Qualifier("pgVectorStore") VectorStore pgVectorStore, @Qualifier("elasticsearchVectorStore") VectorStore elasticsearchVectorStore, ChatClient.Builder chatClientBuilder) {
         this.pgVectorStore = pgVectorStore;
@@ -81,7 +89,6 @@ public class RagPipelineConfiguration {
     public QueryExpander multiQueryExpander() {
         return MultiQueryExpander.builder()
             .chatClientBuilder(chatClientBuilder)
-            .queryCount(3)  // 生成3个扩展查询
             .build();
     }
 
@@ -109,12 +116,6 @@ public class RagPipelineConfiguration {
     public DocumentRetriever pgVectorDocumentRetriever() {
         return VectorStoreDocumentRetriever.builder()
             .vectorStore(pgVectorStore)
-            .searchRequestSupplier(() -> SearchRequest.defaults()
-                .withTopK(retrievalTopK)
-                .withSimilarityThreshold(similarityThreshold)
-                .withFilter(FilterExpressionBuilder.builder()
-                    .eq("status", "published")
-                    .build()))
             .build();
     }
 
@@ -130,9 +131,6 @@ public class RagPipelineConfiguration {
     public DocumentRetriever elasticsearchDocumentRetriever() {
         return VectorStoreDocumentRetriever.builder()
             .vectorStore(elasticsearchVectorStore)
-            .searchRequestSupplier(() -> SearchRequest.defaults()
-                .withTopK(retrievalTopK)
-                .withSimilarityThreshold(similarityThreshold))
             .build();
     }
 

@@ -177,6 +177,30 @@ public class SessionQueryRequest {
         @Schema(description = "向量存储类型", example = "POSTGRESQL", allowableValues = {"POSTGRESQL", "ELASTICSEARCH", "BOTH"})
         private VectorStoreType vectorStoreType = VectorStoreType.BOTH;
 
+        // Manual getter methods for RetrievalConfig
+        public Integer getTopK() {
+            return topK;
+        }
+
+        public Double getSimilarityThreshold() {
+            return similarityThreshold;
+        }
+
+        public Boolean getEnableQueryExpansion() {
+            return enableQueryExpansion;
+        }
+
+        public Boolean getEnableQueryRewrite() {
+            return enableQueryRewrite;
+        }
+
+        public Long getTimeoutMs() {
+            return timeoutMs;
+        }
+
+        public VectorStoreType getVectorStoreType() {
+            return vectorStoreType;
+        }
     }
 
     /**
@@ -238,6 +262,31 @@ public class SessionQueryRequest {
         @Builder.Default
         @Schema(description = "响应格式", example = "MARKDOWN", allowableValues = {"TEXT", "MARKDOWN", "JSON"})
         private ResponseFormat responseFormat = ResponseFormat.MARKDOWN;
+
+        // Manual getter methods for GenerationConfig
+        public Integer getMaxTokens() {
+            return maxTokens;
+        }
+
+        public Double getTemperature() {
+            return temperature;
+        }
+
+        public Double getTopP() {
+            return topP;
+        }
+
+        public Boolean getEnableSafetyFilter() {
+            return enableSafetyFilter;
+        }
+
+        public String getLanguage() {
+            return language;
+        }
+
+        public ResponseFormat getResponseFormat() {
+            return responseFormat;
+        }
     }
 
     /**
@@ -315,6 +364,51 @@ public class SessionQueryRequest {
     public String getSimpleInfo() {
         return String.format("SessionQueryRequest{sessionId='%s', queryLength=%d, userId='%s', type=%s}", 
                 sessionId, query != null ? query.length() : 0, userId, queryType);
+    }
+
+    // Manual getter methods since Lombok is not working
+    public String getSessionId() {
+        return sessionId;
+    }
+
+    public String getQuery() {
+        return query;
+    }
+
+    public String getUserId() {
+        return userId;
+    }
+
+    public QueryType getQueryType() {
+        return queryType;
+    }
+
+    public RetrievalConfig getRetrievalConfig() {
+        return retrievalConfig;
+    }
+
+    public GenerationConfig getGenerationConfig() {
+        return generationConfig;
+    }
+
+    public Boolean getStreaming() {
+        return streaming;
+    }
+
+    public Boolean getEnableMemory() {
+        return enableMemory;
+    }
+
+    public Boolean getEnableRetrieval() {
+        return enableRetrieval;
+    }
+
+    public Map<String, Object> getMetadata() {
+        return metadata;
+    }
+
+    public LocalDateTime getTimestamp() {
+        return timestamp;
     }
 
 }

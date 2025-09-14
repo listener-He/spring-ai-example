@@ -1,7 +1,7 @@
 package cn.hehouhui.example.rag.service;
 
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.beans.factory.annotation.Value;
@@ -19,10 +19,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * @author HeHui
  * @date 2025-08-15
  */
-@Slf4j
 @Service
-@RequiredArgsConstructor
 public class ModelConfigService {
+
+    private static final Logger log = LoggerFactory.getLogger(ModelConfigService.class);
 
 
     @Value("${spring.ai.openai.chat.model:gpt-3.5-turbo}")

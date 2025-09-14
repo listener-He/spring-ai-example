@@ -1,10 +1,10 @@
 package cn.hehouhui.example.rag.memory;
 
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.LocalDateTime;
 import java.util.concurrent.ConcurrentHashMap;
@@ -22,12 +22,16 @@ import java.util.stream.Collectors;
  * @author HeHui
  * @date 2025-08-15
  */
-@Slf4j
 @Component
-@RequiredArgsConstructor
 public class ElasticsearchChatMemoryProvider {
 
+    private static final Logger log = LoggerFactory.getLogger(ElasticsearchChatMemoryProvider.class);
+
     private final ElasticsearchChatMemory elasticsearchChatMemory;
+
+    public ElasticsearchChatMemoryProvider(ElasticsearchChatMemory elasticsearchChatMemory) {
+        this.elasticsearchChatMemory = elasticsearchChatMemory;
+    }
     
     // 会话记忆缓存，避免重复创建
     private final Map<String, ChatMemoryWrapper> memoryCache = new ConcurrentHashMap<>();
@@ -372,7 +376,6 @@ public class ElasticsearchChatMemoryProvider {
             return elasticsearchChatMemory.get(this.conversationId);
         }
 
-        @Override
         public java.util.List<org.springframework.ai.chat.messages.Message> get(String conversationId, int lastN) {
             // 使用包装器的conversationId，忽略传入的conversationId
             return elasticsearchChatMemory.get(this.conversationId, lastN);

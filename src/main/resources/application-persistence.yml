@@ -1,0 +1,123 @@
+# 上下文持久化配置示例
+# 根据生产环境需求调整相应配置
+rag:
+  context:
+    persistence:
+      # 工作记忆配置 - Redis缓存
+      working-memory:
+        type: redis
+        host: localhost
+        port: 6379
+        password: # Redis密码
+        database: 0
+        ttl-seconds: 3600 # 1小时过期
+        max-size: 1000
+        key-prefix: "rag:working:"
+      
+      # 语义记忆配置 - 向量数据库
+      semantic-memory:
+        type: elasticsearch # 可选: chroma, pinecone, weaviate, elasticsearch
+        host: localhost
+        port: 9200
+        api-key: # API密钥（如果需要）
+        collection-name: semantic_memory
+        dimension: 1536 # OpenAI embedding维度
+        distance-metric: cosine
+        similarity-threshold: 0.8
+        max-results: 50
+      
+      # 情节记忆配置 - PostgreSQL关系型数据库
+      episodic-memory:
+        type: postgresql
+        url: jdbc:postgresql://localhost:5432/rag_context
+        username: postgres
+        password: # PostgreSQL密码
+        driver-class-name: org.postgresql.Driver
+        max-pool-size: 20
+        min-pool-size: 5
+        connection-timeout: 30000
+        table-prefix: "episodic_"
+        enable-partitioning: true # 按时间分区
+        retention-days: 90 # 数据保留90天
+      
+      # 用户画像配置 - MongoDB文档数据库
+      user-profile:
+        type: mongodb
+        host: localhost
+        port: 27017
+        database: rag_context
+        collection: user_profiles
+        username: # MongoDB用户名
+        password: # MongoDB密码
+        auth-database: admin
+        max-pool-size: 100
+        min-pool-size: 10
+        enable-sharding: false
+
+# Spring Data配置
+spring:
+  # Redis配置
+  data:
+    redis:
+      host: ${rag.context.persistence.working-memory.host}
+      port: ${rag.context.persistence.working-memory.port}
+      password: ${rag.context.persistence.working-memory.password}
+      database: ${rag.context.persistence.working-memory.database}
+      timeout: 2000ms
+      lettuce:
+        pool:
+          max-active: 20
+          max-idle: 10
+          min-idle: 5
+  
+  # MySQL配置
+  datasource:
+    url: ${rag.context.persistence.episodic-memory.url}
+    username: ${rag.context.persistence.episodic-memory.username}
+    password: ${rag.context.persistence.episodic-memory.password}
+    driver-class-name: ${rag.context.persistence.episodic-memory.driver-class-name}
+    hikari:
+      maximum-pool-size: ${rag.context.persistence.episodic-memory.max-pool-size}
+      minimum-idle: ${rag.context.persistence.episodic-memory.min-pool-size}
+      connection-timeout: ${rag.context.persistence.episodic-memory.connection-timeout}
+  
+  # JPA配置
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.MySQL8Dialect
+        format_sql: true
+  
+    # MongoDB配置
+    mongodb:
+      host: ${rag.context.persistence.user-profile.host}
+      port: ${rag.context.persistence.user-profile.port}
+      database: ${rag.context.persistence.user-profile.database}
+      username: ${rag.context.persistence.user-profile.username}
+      password: ${rag.context.persistence.user-profile.password}
+      authentication-database: ${rag.context.persistence.user-profile.auth-database}
+
+# 日志配置
+logging:
+  level:
+    cn.hehouhui.example.rag.context.persistence: INFO
+    org.springframework.data: WARN
+    com.zaxxer.hikari: WARN
+    org.hibernate: WARN
+
+# 监控配置
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: when-authorized
+  prometheus:
+    metrics:
+      export:
+        enabled: true

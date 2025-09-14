@@ -27,7 +27,7 @@ import java.util.Map;
 @Schema(description = "流式答案响应")
 public class StreamAnswerResponse {
     
-    // 手动添加builder方法
+    // 手动添加builder方法，因为Lombok不工作
     public static StreamAnswerResponseBuilder builder() {
         return new StreamAnswerResponseBuilder();
     }
@@ -189,7 +189,7 @@ public class StreamAnswerResponse {
     @Schema(description = "检索到的文档信息")
     public static class RetrievedDocument {
         
-        // 手动添加builder方法
+        // 手动添加builder方法，因为Lombok不工作
         public static RetrievedDocumentBuilder builder() {
             return new RetrievedDocumentBuilder();
         }
@@ -348,6 +348,82 @@ public class StreamAnswerResponse {
          */
         @Schema(description = "处理的字符数", example = "1000")
         private Integer processedCharacters;
+
+        // Manual getter methods for PerformanceStats
+        public Long getTotalTimeMs() {
+            return totalTimeMs;
+        }
+
+        public Long getRetrievalTimeMs() {
+            return retrievalTimeMs;
+        }
+
+        public Long getGenerationTimeMs() {
+            return generationTimeMs;
+        }
+
+        public Boolean getCacheHit() {
+            return cacheHit;
+        }
+
+        public Integer getRetrievedDocumentCount() {
+            return retrievedDocumentCount;
+        }
+
+        public Integer getProcessedCharacters() {
+            return processedCharacters;
+        }
+    }
+
+    // Manual PerformanceStatsBuilder class
+    public static class PerformanceStatsBuilder {
+        private Long totalTimeMs;
+        private Long retrievalTimeMs;
+        private Long generationTimeMs;
+        private Boolean cacheHit;
+        private Integer retrievedDocumentCount;
+        private Integer processedCharacters;
+
+        public PerformanceStatsBuilder totalTimeMs(Long totalTimeMs) {
+            this.totalTimeMs = totalTimeMs;
+            return this;
+        }
+
+        public PerformanceStatsBuilder retrievalTimeMs(Long retrievalTimeMs) {
+            this.retrievalTimeMs = retrievalTimeMs;
+            return this;
+        }
+
+        public PerformanceStatsBuilder generationTimeMs(Long generationTimeMs) {
+            this.generationTimeMs = generationTimeMs;
+            return this;
+        }
+
+        public PerformanceStatsBuilder cacheHit(Boolean cacheHit) {
+            this.cacheHit = cacheHit;
+            return this;
+        }
+
+        public PerformanceStatsBuilder retrievedDocumentCount(Integer retrievedDocumentCount) {
+            this.retrievedDocumentCount = retrievedDocumentCount;
+            return this;
+        }
+
+        public PerformanceStatsBuilder processedCharacters(Integer processedCharacters) {
+            this.processedCharacters = processedCharacters;
+            return this;
+        }
+
+        public PerformanceStats build() {
+            PerformanceStats stats = new PerformanceStats();
+            stats.totalTimeMs = this.totalTimeMs;
+            stats.retrievalTimeMs = this.retrievalTimeMs;
+            stats.generationTimeMs = this.generationTimeMs;
+            stats.cacheHit = this.cacheHit;
+            stats.retrievedDocumentCount = this.retrievedDocumentCount;
+            stats.processedCharacters = this.processedCharacters;
+            return stats;
+        }
     }
 
     /**
@@ -462,5 +538,170 @@ public class StreamAnswerResponse {
      */
     public boolean hasContent() {
         return content != null && !content.trim().isEmpty();
+    }
+
+    // Manual StreamAnswerResponseBuilder class
+    public static class StreamAnswerResponseBuilder {
+        private String sessionId;
+        private String messageId;
+        private String content;
+        private ResponseType type = ResponseType.CONTENT;
+        private Boolean delta = true;
+        private Boolean finished = false;
+        private Boolean error = false;
+        private String errorMessage;
+        private String errorCode;
+        private List<RetrievedDocument> retrievedDocuments;
+        private ModelInfo modelInfo;
+        private PerformanceStats performanceStats;
+        private Map<String, Object> metadata;
+        private LocalDateTime timestamp = LocalDateTime.now();
+        private Long sequenceNumber;
+
+        public StreamAnswerResponseBuilder sessionId(String sessionId) {
+            this.sessionId = sessionId;
+            return this;
+        }
+
+        public StreamAnswerResponseBuilder messageId(String messageId) {
+            this.messageId = messageId;
+            return this;
+        }
+
+        public StreamAnswerResponseBuilder content(String content) {
+            this.content = content;
+            return this;
+        }
+
+        public StreamAnswerResponseBuilder type(ResponseType type) {
+            this.type = type;
+            return this;
+        }
+
+        public StreamAnswerResponseBuilder delta(Boolean delta) {
+            this.delta = delta;
+            return this;
+        }
+
+        public StreamAnswerResponseBuilder finished(Boolean finished) {
+            this.finished = finished;
+            return this;
+        }
+
+        public StreamAnswerResponseBuilder error(Boolean error) {
+            this.error = error;
+            return this;
+        }
+
+        public StreamAnswerResponseBuilder errorMessage(String errorMessage) {
+            this.errorMessage = errorMessage;
+            return this;
+        }
+
+        public StreamAnswerResponseBuilder errorCode(String errorCode) {
+            this.errorCode = errorCode;
+            return this;
+        }
+
+        public StreamAnswerResponseBuilder retrievedDocuments(List<RetrievedDocument> retrievedDocuments) {
+            this.retrievedDocuments = retrievedDocuments;
+            return this;
+        }
+
+        public StreamAnswerResponseBuilder modelInfo(ModelInfo modelInfo) {
+            this.modelInfo = modelInfo;
+            return this;
+        }
+
+        public StreamAnswerResponseBuilder performanceStats(PerformanceStats performanceStats) {
+            this.performanceStats = performanceStats;
+            return this;
+        }
+
+        public StreamAnswerResponseBuilder metadata(Map<String, Object> metadata) {
+            this.metadata = metadata;
+            return this;
+        }
+
+        public StreamAnswerResponseBuilder timestamp(LocalDateTime timestamp) {
+            this.timestamp = timestamp;
+            return this;
+        }
+
+        public StreamAnswerResponseBuilder sequenceNumber(Long sequenceNumber) {
+            this.sequenceNumber = sequenceNumber;
+            return this;
+        }
+
+        public StreamAnswerResponse build() {
+            StreamAnswerResponse response = new StreamAnswerResponse();
+            response.sessionId = this.sessionId;
+            response.messageId = this.messageId;
+            response.content = this.content;
+            response.type = this.type;
+            response.delta = this.delta;
+            response.finished = this.finished;
+            response.error = this.error;
+            response.errorMessage = this.errorMessage;
+            response.errorCode = this.errorCode;
+            response.retrievedDocuments = this.retrievedDocuments;
+            response.modelInfo = this.modelInfo;
+            response.performanceStats = this.performanceStats;
+            response.metadata = this.metadata;
+            response.timestamp = this.timestamp;
+            response.sequenceNumber = this.sequenceNumber;
+            return response;
+        }
+    }
+
+    // Manual RetrievedDocumentBuilder class
+    public static class RetrievedDocumentBuilder {
+        private String documentId;
+        private String title;
+        private String content;
+        private Double score;
+        private String source;
+        private Map<String, Object> metadata;
+
+        public RetrievedDocumentBuilder documentId(String documentId) {
+            this.documentId = documentId;
+            return this;
+        }
+
+        public RetrievedDocumentBuilder title(String title) {
+            this.title = title;
+            return this;
+        }
+
+        public RetrievedDocumentBuilder content(String content) {
+            this.content = content;
+            return this;
+        }
+
+        public RetrievedDocumentBuilder score(Double score) {
+            this.score = score;
+            return this;
+        }
+
+        public RetrievedDocumentBuilder source(String source) {
+            this.source = source;
+            return this;
+        }
+
+        public RetrievedDocumentBuilder metadata(Map<String, Object> metadata) {
+            this.metadata = metadata;
+            return this;
+        }
+
+        public RetrievedDocument build() {
+            RetrievedDocument document = new RetrievedDocument();
+            document.documentId = this.documentId;
+            document.title = this.title;
+            document.content = this.content;
+            document.score = this.score;
+            document.source = this.source;
+            document.metadata = this.metadata;
+            return document;
+        }
     }
 }

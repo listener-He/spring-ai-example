@@ -2,8 +2,8 @@ package cn.hehouhui.example.rag.memory;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.MessageType;
@@ -29,13 +29,17 @@ import java.util.stream.Collectors;
  * @date 2025-08-15
  */
 @Component
-@RequiredArgsConstructor
 public class ElasticsearchChatMemory implements ChatMemory {
     
-    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ElasticsearchChatMemory.class);
+    private static final Logger log = LoggerFactory.getLogger(ElasticsearchChatMemory.class);
 
     private final ElasticsearchTemplate elasticsearchTemplate;
     private final ObjectMapper objectMapper;
+
+    public ElasticsearchChatMemory(ElasticsearchTemplate elasticsearchTemplate, ObjectMapper objectMapper) {
+        this.elasticsearchTemplate = elasticsearchTemplate;
+        this.objectMapper = objectMapper;
+    }
 
     @Value("${rag.memory.elasticsearch.index-name:chat_memory}")
     private String indexName;
@@ -118,7 +122,7 @@ public class ElasticsearchChatMemory implements ChatMemory {
     }
 
     /**
-     * 获取会话记忆中的消息
+     * 获取会话记忆中的最近N条消息
      */
     public List<Message> get(String conversationId, int lastN) {
         log.debug("获取会话记忆: conversationId={}, lastN={}", conversationId, lastN);

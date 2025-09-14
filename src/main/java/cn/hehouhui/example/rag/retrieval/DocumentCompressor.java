@@ -1,6 +1,7 @@
 package cn.hehouhui.example.rag.retrieval;
 
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.document.Document;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -17,9 +18,10 @@ import java.util.stream.Collectors;
  * @author HeHui
  * @date 2025-08-15
  */
-@Slf4j
 @Component
 public class DocumentCompressor {
+
+    private static final Logger log = LoggerFactory.getLogger(DocumentCompressor.class);
 
 
     @Value("${rag.retrieval.compression.enabled:true}")
@@ -280,7 +282,7 @@ public class DocumentCompressor {
     }
 
     /**
-     * 计算句子重要性分数
+     * 计算句子重要性分数（使用多维度评分）
      */
     private Map<String, Double> calculateSentenceScores(List<String> sentences, String fullText) {
         Map<String, Double> scores = new HashMap<>();
@@ -288,16 +290,31 @@ public class DocumentCompressor {
         // 计算词频
         Map<String, Integer> wordFreq = calculateWordFrequency(fullText);
         
+        // 计算句子嵌入向量（简化版本）
+        Map<String, double[]> sentenceEmbeddings = calculateSentenceEmbeddings(sentences);
+        
+        // 计算查询相关性（如果有查询上下文）
+        String queryContext = extractQueryContext(fullText);
+        
         for (String sentence : sentences) {
-            double score = calculateSentenceScore(sentence, wordFreq);
-            scores.put(sentence, score);
+            double tfIdfScore = calculateSentenceScore(sentence, wordFreq);
+            double positionScore = calculatePositionScore(sentence, sentences);
+            double lengthScore = calculateLengthScore(sentence);
+            double semanticScore = calculateSemanticScore(sentence, sentenceEmbeddings, queryContext);
+            double diversityScore = calculateDiversityScore(sentence, sentences, sentenceEmbeddings);
+            
+            // 综合评分
+            double finalScore = 0.3 * tfIdfScore + 0.2 * positionScore + 0.1 * lengthScore + 
+                              0.25 * semanticScore + 0.15 * diversityScore;
+            
+            scores.put(sentence, finalScore);
         }
         
         return scores;
     }
 
     /**
-     * 计算单个句子的分数
+     * 计算单个句子的TF-IDF分数
      */
     private double calculateSentenceScore(String sentence, Map<String, Integer> wordFreq) {
         if (!StringUtils.hasText(sentence)) {
@@ -309,23 +326,20 @@ public class DocumentCompressor {
         int validWords = 0;
         
         for (String word : words) {
-            word = word.replaceAll("[^a-zA-Z0-9\u4e00-\u9fa5]", ""); // 保留字母、数字、中文
-            if (word.length() > 1) { // 忽略单字符词
+            word = word.replaceAll("[^a-zA-Z0-9\u4e00-\u9fa5]", "");
+            if (word.length() > 1) {
                 Integer freq = wordFreq.get(word);
                 if (freq != null) {
-                    totalScore += Math.log(freq + 1); // 使用对数避免高频词过度影响
+                    // TF-IDF计算：TF * log(总词数/词频)
+                    double tf = (double) freq / wordFreq.values().stream().mapToInt(Integer::intValue).sum();
+                    double idf = Math.log((double) wordFreq.size() / freq);
+                    totalScore += tf * idf;
                     validWords++;
                 }
             }
         }
         
-        // 句子长度奖励（适中长度的句子更重要）
-        double lengthBonus = 1.0;
-        if (sentence.length() > 50 && sentence.length() < 150) {
-            lengthBonus = 1.2;
-        }
-        
-        return validWords > 0 ? (totalScore / validWords) * lengthBonus : 0.0;
+        return validWords > 0 ? totalScore / validWords : 0.0;
     }
 
     /**
@@ -423,7 +437,7 @@ public class DocumentCompressor {
     }
 
     /**
-     * 计算内容相似度
+     * 计算内容相似度（使用嵌入向量）
      */
     private double calculateContentSimilarity(String content1, String content2) {
         if (content1 == null || content2 == null) {
@@ -434,7 +448,13 @@ public class DocumentCompressor {
             return 1.0;
         }
         
-        // 简单的Jaccard相似度
+        // 使用嵌入向量计算语义相似度
+        double[] embedding1 = calculateTextEmbedding(content1);
+        double[] embedding2 = calculateTextEmbedding(content2);
+        
+        double semanticSimilarity = calculateCosineSimilarity(embedding1, embedding2);
+        
+        // 结合Jaccard相似度作为补充
         Set<String> words1 = new HashSet<>(Arrays.asList(content1.toLowerCase().split("\\s+")));
         Set<String> words2 = new HashSet<>(Arrays.asList(content2.toLowerCase().split("\\s+")));
         
@@ -444,7 +464,10 @@ public class DocumentCompressor {
         Set<String> union = new HashSet<>(words1);
         union.addAll(words2);
         
-        return union.isEmpty() ? 0.0 : (double) intersection.size() / union.size();
+        double jaccardSimilarity = union.isEmpty() ? 0.0 : (double) intersection.size() / union.size();
+        
+        // 综合语义相似度和词汇相似度
+        return 0.7 * semanticSimilarity + 0.3 * jaccardSimilarity;
     }
 
     /**
@@ -541,5 +564,150 @@ public class DocumentCompressor {
         stats.put("enabled", enabled);
         
         return stats;
+    }
+
+    /**
+     * 计算句子嵌入向量（简化版本）
+     */
+    private Map<String, double[]> calculateSentenceEmbeddings(List<String> sentences) {
+        Map<String, double[]> embeddings = new HashMap<>();
+        
+        for (String sentence : sentences) {
+            double[] embedding = calculateTextEmbedding(sentence);
+            embeddings.put(sentence, embedding);
+        }
+        
+        return embeddings;
+    }
+
+    /**
+     * 计算文本嵌入向量（简化实现）
+     */
+    private double[] calculateTextEmbedding(String text) {
+        if (!StringUtils.hasText(text)) {
+            return new double[100]; // 返回零向量
+        }
+        
+        // 简化的词袋模型嵌入
+        String[] words = text.toLowerCase().split("\\s+");
+        double[] embedding = new double[100];
+        
+        for (String word : words) {
+            word = word.replaceAll("[^a-zA-Z0-9\u4e00-\u9fa5]", "");
+            if (word.length() > 1) {
+                int hash = Math.abs(word.hashCode()) % 100;
+                embedding[hash] += 1.0;
+            }
+        }
+        
+        // 归一化
+        double norm = 0.0;
+        for (double value : embedding) {
+            norm += value * value;
+        }
+        norm = Math.sqrt(norm);
+        
+        if (norm > 0) {
+            for (int i = 0; i < embedding.length; i++) {
+                embedding[i] /= norm;
+            }
+        }
+        
+        return embedding;
+    }
+
+    /**
+     * 计算余弦相似度
+     */
+    private double calculateCosineSimilarity(double[] vector1, double[] vector2) {
+        if (vector1.length != vector2.length) {
+            return 0.0;
+        }
+        
+        double dotProduct = 0.0;
+        double norm1 = 0.0;
+        double norm2 = 0.0;
+        
+        for (int i = 0; i < vector1.length; i++) {
+            dotProduct += vector1[i] * vector2[i];
+            norm1 += vector1[i] * vector1[i];
+            norm2 += vector2[i] * vector2[i];
+        }
+        
+        if (norm1 == 0.0 || norm2 == 0.0) {
+            return 0.0;
+        }
+        
+        return dotProduct / (Math.sqrt(norm1) * Math.sqrt(norm2));
+    }
+
+    /**
+     * 提取查询上下文
+     */
+    private String extractQueryContext(String fullText) {
+        // 简化实现：提取前100个字符作为上下文
+        return fullText.length() > 100 ? fullText.substring(0, 100) : fullText;
+    }
+
+    /**
+     * 计算位置分数
+     */
+    private double calculatePositionScore(String sentence, List<String> sentences) {
+        int index = sentences.indexOf(sentence);
+        int total = sentences.size();
+        
+        // 开头和结尾的句子更重要
+        if (index == 0 || index == total - 1) {
+            return 1.0;
+        } else if (index < total * 0.2 || index > total * 0.8) {
+            return 0.8;
+        } else {
+            return 0.5;
+        }
+    }
+
+    /**
+     * 计算长度分数
+     */
+    private double calculateLengthScore(String sentence) {
+        int length = sentence.length();
+        
+        // 适中长度的句子得分更高
+        if (length >= 50 && length <= 150) {
+            return 1.0;
+        } else if (length >= 30 && length <= 200) {
+            return 0.8;
+        } else {
+            return 0.5;
+        }
+    }
+
+    /**
+     * 计算语义分数
+     */
+    private double calculateSemanticScore(String sentence, Map<String, double[]> sentenceEmbeddings, String queryContext) {
+        double[] sentenceEmbedding = sentenceEmbeddings.get(sentence);
+        double[] queryEmbedding = calculateTextEmbedding(queryContext);
+        
+        return calculateCosineSimilarity(sentenceEmbedding, queryEmbedding);
+    }
+
+    /**
+     * 计算多样性分数
+     */
+    private double calculateDiversityScore(String sentence, List<String> sentences, Map<String, double[]> sentenceEmbeddings) {
+        double[] sentenceEmbedding = sentenceEmbeddings.get(sentence);
+        double maxSimilarity = 0.0;
+        
+        for (String otherSentence : sentences) {
+            if (!sentence.equals(otherSentence)) {
+                double[] otherEmbedding = sentenceEmbeddings.get(otherSentence);
+                double similarity = calculateCosineSimilarity(sentenceEmbedding, otherEmbedding);
+                maxSimilarity = Math.max(maxSimilarity, similarity);
+            }
+        }
+        
+        // 与其他句子相似度越低，多样性分数越高
+        return 1.0 - maxSimilarity;
     }
 }
